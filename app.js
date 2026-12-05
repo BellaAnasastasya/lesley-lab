@@ -71,19 +71,20 @@ function renderBuild(){
   const r=LesleyLogic.analyzeDraft(DATA,selected.enemy,selected.ally,state);
   const cards=r.order.map((id,i)=>{
     const it=DATA.items[id];
-    return `<div class="item ${id==='berserker'?'must':''}"><span class="num">${i+1}</span>${face(it.imgs,it.name)}<b>${esc(it.name)}</b><small>${esc(it.desc)}</small></div>`;
+    return `<div class="item ${id==='berserker'?'must':''}"><span class="num">${i+1}</span>${face(it.imgs,it.name)}<b>${esc(it.name)}</b></div>`;
   }).join('');
   const emblem=DATA.emblem;
   const itemWhy=r.order.map((id,i)=>`<div class="why"><b>${i+1}. ${esc(DATA.items[id].name)}</b><span>${esc(r.notes[id]||DATA.items[id].why)}</span></div>`).join('');
   byId('result').innerHTML=`<div class="resulthead"><b>Build Lesley</b><div class="actions"><button class="linkbtn" id="copy" type="button">Salin ↗</button></div></div>
-    <div class="chips"><span class="pill">${esc(r.style)}</span>${r.tags.map(t=>`<span class="pill">${esc(t)}</span>`).join('')}</div>
     <div class="itemgrid">${cards}</div>
-    ${renderAnalysis(r)}
-    <div class="loadout-row"><div class="loadout-card">${face(emblem.imgs,emblem.name,true)}<div><small>Emblem · 3 talent</small><b>${esc(emblem.name)}</b><span>${esc(r.talents.join(' / '))}</span></div></div>
-    <div class="loadout-card">${spellFace(r.spell)}<div><small>Spell · situasional</small><b>${esc(r.spell)}</b><span>${esc(r.spell==='Purify'?'Rantai CC':r.spell==='Sprint'?'Slow & zoning':'Escape & reposition')}</span></div></div></div>
-    <div class="plan"><b>🎯 ${esc(r.style)}</b><div>${esc(r.tactic)}</div></div>
-    <details class="notes"><summary>Alasan item & opsi late game</summary>${itemWhy}<div class="why"><b>Jika kondisi berubah</b><span>${esc(r.lateSwap)}</span></div></details>
-    <div class="tip" style="margin-top:7px">Build dan urutan counter ditentukan otomatis berdasarkan draft.</div>`;
+    <div class="loadout-row"><div class="loadout-card">${face(emblem.imgs,emblem.name,true)}<div><small>Emblem</small><b>${esc(emblem.name)}</b><span>${esc(r.talents.join(' / '))}</span></div></div>
+    <div class="loadout-card">${spellFace(r.spell)}<div><small>Battle Spell</small><b>${esc(r.spell)}</b><span>${esc(r.spell==='Purify'?'Rantai CC':r.spell==='Sprint'?'Slow & zoning':'Escape & reposition')}</span></div></div></div>
+    <div class="plan"><b>🎯 Tips bermain</b><div>${esc(r.tactic)}</div></div>
+    <details class="notes"><summary>Detail analisis build & matchup</summary>
+      <div class="chips"><span class="pill">${esc(r.style)}</span>${r.tags.map(t=>`<span class="pill">${esc(t)}</span>`).join('')}</div>
+      ${renderAnalysis(r)}
+      <details class="notes"><summary>Alasan item & opsi late game</summary>${itemWhy}<div class="why"><b>Jika kondisi berubah</b><span>${esc(r.lateSwap)}</span></div></details>
+    </details>`;
   byId('copy').onclick=async()=>{
     const text=`Lesley Lab — build situasional\nMusuh: ${selected.enemy.join(', ')||'-'}\nTeman: ${selected.ally.join(', ')||'-'}\n${r.order.map((id,i)=>`${i+1}. ${DATA.items[id].name}`).join('\n')}\nEmblem: ${r.emblem} · ${r.talents.join(' / ')}\nSpell: ${r.spell}\nFokus otomatis: ${r.autoFocus}\nGaya main: ${r.style}\n${r.tactic}`;
     try{await navigator.clipboard.writeText(text);}catch(e){const t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();}
