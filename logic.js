@@ -66,11 +66,7 @@
     // Score viable counter-items. These signals are *pre-match* draft estimates.
     // Emergency counters go earlier, but Lesley's 2 main damage items stay locked.
     const counter=[];
-    if(hardHeal) counter.push({id:'sea',score:heal*1.18+2.2,reason:'Heal, regen, dan shield musuh tinggi'});
-    if(hardPhysical) counter.push({id:'nature',score:physicalRisk*.95+(physicalEmergency?2.5:0),reason:'Ancaman dive/burst fisik'});
-    if(hardMagic) counter.push({id:'meteor',score:magicRisk*.94+(magicEmergency?2.5:0),reason:'Ancaman burst magic'});
-    if(dive>=8.2 && physicalRisk>=5.5 && magicRisk>=5.5)
-      counter.push({id:'immortal',score:dive*.58+4,reason:'Ancaman campuran sangat berat; kesempatan hidup lagi'});
+    if(hardHeal) counter.push({id:'sea',score:heal*1.18+2.2,reason:'Damage ofensif sekaligus mengurangi sustain musuh'});
     counter.sort((a,b)=>b.score-a.score);
     const pick=counter.slice(0,2);
     const has=id=>pick.some(x=>x.id===id);
@@ -78,9 +74,9 @@
     // Enumerate candidate six-slot builds, with one boots slot and Berserker core.
     // Counter items are required only for selected draft threats. Compare the same
     // constraints across modes; no claims of exact in-game damage.
-    const pool=['endless','gun','blade','hepta','hunter','dragon','haas','wind','roar','sea','nature','meteor','immortal'];
+    const pool=['endless','gun','blade','hepta','hunter','dragon','haas','wind','roar','sea'];
     const required=pick.map(x=>x.id);
-    const optional=pool.filter(x=>!required.includes(x)&&(!['sea','nature','meteor','immortal'].includes(x)));
+    const optional=pool.filter(x=>!required.includes(x)&&x!=='sea');
     const choices=[];
     function choose(start,arr,left){if(!left){choices.push(arr);return;}for(let i=start;i<=optional.length-left;i++)choose(i+1,[...arr,optional[i]],left-1);}
     choose(0,[],4-required.length);
@@ -94,7 +90,7 @@
       const base=300+t.attack,peak=base*mult,expected=base*(1+chance*(mult-1));
       return {...t,chance,mult,peak,expected};
     };
-    const candidates=choices.flatMap(c=>(isSafe?['rapid','magic','swift']:[boots]).map(boot=>{
+    const candidates=choices.flatMap(c=>['magic','swift'].map(boot=>{
       const ids=[boot,'berserker',...required,...c];
       const m=model(ids);
       const range=ids.includes('gun')?1:0, sustain=ids.includes('haas')?1:0;
@@ -105,10 +101,9 @@
     function ordered(ids,mode){
       const chosen=new Set(ids),out=[ids[0],'berserker'];
       const push=id=>{if(chosen.has(id)&&!out.includes(id))out.push(id);};
-      if(physicalEmergency||magicEmergency)for(const x of pick)if((x.id==='nature'&&physicalEmergency)||(x.id==='meteor'&&magicEmergency))push(x.id);
       const pr=mode==='speed'?['haas','dragon','wind','gun','endless','blade','roar','hunter','hepta']:['dragon','endless','gun','blade','roar','hunter','hepta','haas','wind'];
       if(hardHeal && heal>=6)push('sea');
-      for(const id of pr){push(id);if(out.length>=3&&hardHeal)push('sea');if(out.length>=3&&hardMagic)push('meteor');}
+      for(const id of pr){push(id);if(out.length>=3&&hardHeal)push('sea');}
       for(const id of ids)push(id);
       return out;
     }
@@ -140,10 +135,7 @@
     const allyProfiles=allies.map(h=>({name:h.name,...prof(h)})).sort((a,b)=>b.synergyScore-a.synergyScore);
     // A late situational swap is advice, never a silent change in the six equipment slots.
     const lateSwap=hardHeal&&!order.includes('sea')?'Sea Halberd jika heal musuh mulai dominan':
-      (hardPhysical&&!order.includes('nature')?'Wind of Nature jika assassin fisik menjadi ancaman utama':
-      (hardMagic&&!order.includes('meteor')?'Rose Gold Meteor jika burst magic makin berat':
-      (!hardPhysical&&!hardMagic&&!hardHeal?'Jual boots saat full build hanya jika posisi aman; utamakan item damage atau Immortality.':
-      'Perhatikan item aktual lawan dan sesuaikan slot fleksibel saat pertandingan.')));
+      'Saat full build dan posisi aman, pertimbangkan mengganti boots dengan item damage yang belum dimiliki. Utamakan critical, physical attack dan siklus pasif.';
 
     let style='Hit & run';
     if(hardDive || hardControl) style='Sniper defensif';
@@ -161,14 +153,11 @@
       endless:'Stat damage, mobilitas dan sustain untuk ritme skill → basic.',
       gun:'Ekstra jarak untuk hit-and-run dan spacing.',blade:'Raw physical attack menaikkan damage tembakan Lesley.',
       sea:'Antiheal situasional bila heal/regen/shield besar.',
-      nature:'Aktifkan sebelum burst fisik; tidak memblokir damage magic/true.',
-      meteor:'Shield darurat saat mage burst mengancam.',
-      immortal:'Cadangan revive bila dive campuran berat.',
       hepta:'Poke first-hit saat aman dan target relatif mudah diisolasi.',
       hunter:'Physical attack, CDR dan penetrasi konversi crit.',dragon:'Crit chance dan CDR untuk siklus pasif.',haas:'Crit, attack speed dan sustain; alternatif hybrid.',wind:'Attack speed untuk basic beruntun, bukan fokus peak pasif.',roar:'Penetrasi dasar masuk model crit damage; bonus dinamis belum dimodelkan.'
     };
-    const tags=[hardHeal?'Antiheal':null, hardPhysical?'Anti-fisik':null, hardMagic?'Anti-magic':null,
-      hardControl?'CC berat':null,bulky>=5?'HP tebal':null,!hardHeal&&!hardPhysical&&!hardMagic?'Crit sniper':null].filter(Boolean).slice(0,3);
+    const tags=['Full damage',hardHeal?'Antiheal':null,
+      hardControl?'Waspada CC':null,bulky>=5?'HP tebal':null].filter(Boolean).slice(0,3);
     return {order,spell,style,tactic:tactics[style],tags,signals,notes,lateSwap,metrics:active.metrics,alternatives:autoAlternatives,autoFocus:active.label,autoReason,autoScore:autoScore(winner),enemyProfiles,allyProfiles,
       emblem:'Marksman',talents:['Fatal','Weapon Master','Quantum Charge'],
       selectedCounters:pick.map(x=>x.id),explanations:pick,version:data.patch||'unknown'};
