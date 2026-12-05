@@ -27,7 +27,13 @@
     const prof=h=>data.profiles[h.name];
     const protection=allies.reduce((s,h)=>s+prof(h).peel*.75+prof(h).setup*.30+n(h,'Q')*.30+n(h,'H')*.22,0);
     const denial=enemies.reduce((s,h)=>s+prof(h).shotDenial,0);
-    const heal=en('H')*1.95+en('S')*.59+en('L')*.47+en('Q')*.43;
+    // Smart Antiheal - passive critical priority.
+    const dedicatedHealers=new Set(['Estes','Floryn','Angela','Rafaela','Minotaur']);
+    const strongSustain=new Set(['Alpha','Ruby','Alice','Uranus','Yu Zhong','Esmeralda','Freya','Terizla','Lapu-Lapu','Thamuz','Alucard']);
+    const healerCount=enemies.filter(h=>dedicatedHealers.has(h.name)).length;
+    const sustainCount=enemies.filter(h=>strongSustain.has(h.name)).length;
+    const hasEstes=enemies.some(h=>h.name==='Estes');
+    const heal=en('H')*1.25+en('S')*.45+en('L')*.15+en('Q')*.25;
     const bulky=en('T')*.83+en('F')*.41;
     const crowd=en('C')*.45+ccCount*.55+enemies.reduce((s,h)=>s+prof(h).interrupt*.15,0);
     const dive=cap(enemies.reduce((s,h)=>s+prof(h).access*.82+prof(h).mobility*.30+prof(h).burst*.20,0)-protection*.39,0,30);
@@ -44,7 +50,13 @@
     const magicEmergency=magicRisk>=7.4 && (dive>=3.4||en('B')>=5);
     const hardPhysical=physicalEmergency;
     const hardMagic=magicRisk>=5.3 && (dive>=2.7 || magicRisk>=7.8);
-    const hardHeal=heal>=3.35;
+    const hardHeal=hasEstes ||
+      healerCount>=2 ||
+      (healerCount>=1 && sustainCount>=1) ||
+      sustainCount>=3 ||
+      (sustainCount>=2 && heal>=5.5) ||
+      heal>=9.0;
+    const mediumHeal=!hardHeal && (healerCount>=1 || sustainCount>=2 || heal>=4.5);
     const hardControl=crowd>=5.0 || stuns>=5;
     const hardDive=dive>=4.8;
     const isSafe=dive<3.4&&crowd<4.0&&physicalRisk<5.4&&magicRisk<5.4;
@@ -76,7 +88,7 @@
     // constraints across modes; no claims of exact in-game damage.
     const pool=['endless','gun','blade','hepta','hunter','dragon','haas','wind','roar','sea'];
     const required=pick.map(x=>x.id);
-    const optional=pool.filter(x=>!required.includes(x)&&x!=='sea');
+    const optional=pool.filter(x=>!required.includes(x)&&(x!=='sea'||mediumHeal));
     const choices=[];
     function choose(start,arr,left){if(!left){choices.push(arr);return;}for(let i=start;i<=optional.length-left;i++)choose(i+1,[...arr,optional[i]],left-1);}
     choose(0,[],4-required.length);
@@ -123,7 +135,10 @@
       const shot=m.expected*(1-peakWeight)+m.peak*peakWeight;
       const spacing=1+(ids.includes('gun')? .035+pressure*.13:0)+(ids[0]==='rapid'? .012+pressure*.055:0);
       const repeat=1+Math.min(40,m.cdr)*cdrWeight+m.speed*speedWeight+(ids.includes('endless')?.02+pressure*.025:0);
-      return shot*spacing*repeat;
+      const antihealValue=ids.includes('sea')&&mediumHeal
+        ? 1+Math.min(.06,Math.max(0,heal-3)*.012+healerCount*.02+sustainCount*.008)
+        : 1;
+      return shot*spacing*repeat*antihealValue;
     };
     const winner=candidates.reduce((a,b)=>autoScore(b)>autoScore(a)?b:a);
     const focus=sustained>=.55?'speed':pressure>=.45?'adaptive':'peak';
@@ -134,7 +149,7 @@
     const enemyProfiles=enemies.map(h=>({name:h.name,...prof(h)})).sort((a,b)=>b.counterScore-a.counterScore);
     const allyProfiles=allies.map(h=>({name:h.name,...prof(h)})).sort((a,b)=>b.synergyScore-a.synergyScore);
     // A late situational swap is advice, never a silent change in the six equipment slots.
-    const lateSwap=hardHeal&&!order.includes('sea')?'Sea Halberd jika heal musuh mulai dominan':
+    const lateSwap=mediumHeal&&!order.includes('sea')?'Pertahankan build critical. Sea Halberd hanya jika heal atau shield musuh benar-benar menghambat kill.':
       'Saat full build dan posisi aman, pertimbangkan mengganti boots dengan item damage yang belum dimiliki. Utamakan critical, physical attack dan siklus pasif.';
 
     let style='Hit & run';
@@ -152,11 +167,11 @@
       warrior:'Lane dan burst fisik lebih dominan.',berserker:'Core crit, memperbesar tembakan pasif.',
       endless:'Stat damage, mobilitas dan sustain untuk ritme skill → basic.',
       gun:'Ekstra jarak untuk hit-and-run dan spacing.',blade:'Raw physical attack menaikkan damage tembakan Lesley.',
-      sea:'Antiheal situasional bila heal/regen/shield besar.',
+      sea:'Damage ofensif dan pengurangan sustain. Dipilih ketika manfaat antiheal sebanding dengan slot critical yang dikorbankan.',
       hepta:'Poke first-hit saat aman dan target relatif mudah diisolasi.',
       hunter:'Physical attack, CDR dan penetrasi konversi crit.',dragon:'Crit chance dan CDR untuk siklus pasif.',haas:'Crit, attack speed dan sustain; alternatif hybrid.',wind:'Attack speed untuk basic beruntun, bukan fokus peak pasif.',roar:'Penetrasi dasar masuk model crit damage; bonus dinamis belum dimodelkan.'
     };
-    const tags=['Full damage',hardHeal?'Antiheal':null,
+    const tags=['Full damage',order.includes('sea')?'Smart Antiheal':'Critical Priority',
       hardControl?'Waspada CC':null,bulky>=5?'HP tebal':null].filter(Boolean).slice(0,3);
     return {order,spell,style,tactic:tactics[style],tags,signals,notes,lateSwap,metrics:active.metrics,alternatives:autoAlternatives,autoFocus:active.label,autoReason,autoScore:autoScore(winner),enemyProfiles,allyProfiles,
       emblem:'Marksman',talents:['Fatal','Weapon Master','Quantum Charge'],
