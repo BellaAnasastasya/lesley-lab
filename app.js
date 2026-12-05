@@ -3,7 +3,7 @@ const DATA=window.LESLEY_DATA;
 const byId=x=>document.getElementById(x);
 const HERO=new Map(DATA.heroes.map(h=>[h.name,h]));
 const selected={enemy:[],ally:[]};
-const state={counterFirst:false};
+const state={};
 const imageSuccess=new Map();
 const esc=v=>String(v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 // Hero file-naming and EXACT remote source order copied from Gord Lab V11.
@@ -19,7 +19,7 @@ const heroUrls=name=>{
 function face(urls,name,small=false){
   const first=imageSuccess.get(name)||urls[0];
   const all=[first,...urls.filter(u=>u!==first)];
-  return `<span class="face ${small?'sm':''}"><img alt="${esc(name)}" src="${esc(all[0])}" data-next="1" data-urls="${esc(encodeURIComponent(JSON.stringify(all)))}" loading="lazy" referrerpolicy="no-referrer" onerror="retryImage(this)"></span>`;
+  return `<span class="face ${small?'sm':''}"><span class="letters">${esc(name.slice(0,2).toUpperCase())}</span><img alt="${esc(name)}" src="${esc(all[0])}" data-next="1" data-urls="${esc(encodeURIComponent(JSON.stringify(all)))}" loading="lazy" referrerpolicy="no-referrer" onerror="retryImage(this)"></span>`;
 }
 window.retryImage=img=>{
   let urls;
@@ -39,10 +39,9 @@ function loadDraft(){
         used.add(n);return true;
       });
     }
-    state.counterFirst=!!old.counterFirst;
   }catch(e){}
 }
-function saveDraft(){try{localStorage.setItem('lesley-lab-draft-v1',JSON.stringify({...selected,counterFirst:state.counterFirst}));}catch(e){}}
+function saveDraft(){try{localStorage.setItem('lesley-lab-draft-v1',JSON.stringify(selected));}catch(e){}}
 function rank(h){return h.tier==='S'?0:h.tier==='A'?1:h.proMeta?2:3;}
 function renderTeam(side){
   const group=selected[side],max=side==='enemy'?5:4,full=group.length>=max;
@@ -72,21 +71,21 @@ function renderBuild(){
   const r=LesleyLogic.analyzeDraft(DATA,selected.enemy,selected.ally,state);
   const cards=r.order.map((id,i)=>{
     const it=DATA.items[id];
-    return `<div class="item ${id==='berserker'||id==='endless'?'must':''}"><span class="num">${i+1}</span>${face(it.imgs,it.name)}<b>${esc(it.name)}</b><small>${esc(it.desc)}</small></div>`;
+    return `<div class="item ${id==='berserker'?'must':''}"><span class="num">${i+1}</span>${face(it.imgs,it.name)}<b>${esc(it.name)}</b><small>${esc(it.desc)}</small></div>`;
   }).join('');
   const emblem=DATA.emblem;
   const itemWhy=r.order.map((id,i)=>`<div class="why"><b>${i+1}. ${esc(DATA.items[id].name)}</b><span>${esc(r.notes[id]||DATA.items[id].why)}</span></div>`).join('');
-  byId('result').innerHTML=`<div class="resulthead"><b>Build Lesley</b><div class="actions"><button class="linkbtn" id="counter" type="button">${state.counterFirst?'↶ Normal':'⟳ Counter dulu'}</button><button class="linkbtn" id="copy" type="button">Salin ↗</button></div></div>
+  byId('result').innerHTML=`<div class="resulthead"><b>Build Lesley</b><div class="actions"><button class="linkbtn" id="copy" type="button">Salin ↗</button></div></div>
     <div class="chips"><span class="pill">${esc(r.style)}</span>${r.tags.map(t=>`<span class="pill">${esc(t)}</span>`).join('')}</div>
     <div class="itemgrid">${cards}</div>
-    <div class="loadout-row"><div class="loadout-card">${face(emblem.imgs,emblem.name,true)}<div><small>Emblem · 3 talent tetap</small><b>${esc(emblem.name)}</b><span>${esc(r.talents.join(' / '))}</span></div></div>
+    ${renderAnalysis(r)}
+    <div class="loadout-row"><div class="loadout-card">${face(emblem.imgs,emblem.name,true)}<div><small>Emblem · 3 talent</small><b>${esc(emblem.name)}</b><span>${esc(r.talents.join(' / '))}</span></div></div>
     <div class="loadout-card">${spellFace(r.spell)}<div><small>Spell · situasional</small><b>${esc(r.spell)}</b><span>${esc(r.spell==='Purify'?'Rantai CC':r.spell==='Sprint'?'Slow & zoning':'Escape & reposition')}</span></div></div></div>
     <div class="plan"><b>🎯 ${esc(r.style)}</b><div>${esc(r.tactic)}</div></div>
     <details class="notes"><summary>Alasan item & opsi late game</summary>${itemWhy}<div class="why"><b>Jika kondisi berubah</b><span>${esc(r.lateSwap)}</span></div></details>
-    <div class="tip" style="margin-top:7px">${state.counterFirst?'Counter ancaman dipercepat, core critical tetap dijaga.':'Core sniper diprioritaskan; counter masuk sesuai ancaman draft.'}</div>`;
-  byId('counter').onclick=()=>{state.counterFirst=!state.counterFirst;saveDraft();renderBuild();};
+    <div class="tip" style="margin-top:7px">Build dan urutan counter ditentukan otomatis berdasarkan draft.</div>`;
   byId('copy').onclick=async()=>{
-    const text=`Lesley Lab — build situasional\nMusuh: ${selected.enemy.join(', ')||'-'}\nTeman: ${selected.ally.join(', ')||'-'}\n${r.order.map((id,i)=>`${i+1}. ${DATA.items[id].name}`).join('\n')}\nEmblem: ${r.emblem} · ${r.talents.join(' / ')}\nSpell: ${r.spell}\nGaya main: ${r.style}\n${r.tactic}`;
+    const text=`Lesley Lab — build situasional\nMusuh: ${selected.enemy.join(', ')||'-'}\nTeman: ${selected.ally.join(', ')||'-'}\n${r.order.map((id,i)=>`${i+1}. ${DATA.items[id].name}`).join('\n')}\nEmblem: ${r.emblem} · ${r.talents.join(' / ')}\nSpell: ${r.spell}\nFokus otomatis: ${r.autoFocus}\nGaya main: ${r.style}\n${r.tactic}`;
     try{await navigator.clipboard.writeText(text);}catch(e){const t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();}
     byId('copy').textContent='Disalin ✓';
   };
@@ -159,37 +158,13 @@ async function downloadImages(){
   }
   loadDraft();byId('logo').innerHTML=face(heroUrls('Lesley'),'Lesley');
   for(const s of ['enemy','ally']){byId(s+'Search').addEventListener('input',()=>renderTeam(s));renderTeam(s);}
-  renderBuild();byId('download').onclick=downloadImages;updateCacheStatus();
+  byId("deepSearch").oninput=renderDatabase; renderDatabase(); renderBuild();byId('download').onclick=downloadImages;updateCacheStatus();
   if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost')){
     navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready)
       .catch(()=>{});
   }
 })();
-// PWA icons are generated from the same online Lesley portrait, not bundled image assets.
-// SW serves these virtual same-origin PNG URLs from CacheStorage after first online launch.
-async function preparePwaIcons(){
-  if(!('caches' in window))return;
-  const cache=await caches.open('lesley-lab-shell-v1');
-  if(await cache.match('./pwa-192.png') && await cache.match('./pwa-512.png'))return;
-  const image=await new Promise(resolve=>{
-    const img=new Image();let done=false;
-    const timer=setTimeout(()=>finish(null),4800);
-    function finish(value){if(done)return;done=true;clearTimeout(timer);resolve(value);}
-    img.crossOrigin='anonymous';img.referrerPolicy='no-referrer';
-    img.onload=()=>finish(img);img.onerror=()=>finish(null);img.src=heroUrls('Lesley')[0];
-  });
-  for(const size of [192,512]){
-    const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
-    const ctx=canvas.getContext('2d');if(!ctx)continue;
-    ctx.fillStyle='#10203b';ctx.fillRect(0,0,size,size);
-    if(image){
-      ctx.save();ctx.beginPath();ctx.arc(size/2,size/2,size*.44,0,Math.PI*2);ctx.clip();
-      ctx.drawImage(image,0,0,size,size);ctx.restore();
-    }else{
-      ctx.fillStyle='#9cc4ff';ctx.font=`900 ${Math.round(size*.56)}px sans-serif`;
-      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('L',size/2,size*.53);
-    }
-    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-    if(blob)await cache.put(`./pwa-${size}.png`,new Response(blob,{headers:{'Content-Type':'image/png'}}));
-  }
-}
+
+function profileHTML(name){const q=DATA.profiles[name],h=HERO.get(name);if(!q||!h)return '';return `<div class="why"><b>${esc(name)} · ${esc(h.role)} · ${esc(h.tier)}</b><span>${esc(h.kit)}</span><span>Ancaman ${q.counterScore}/100 · Sinergi ${q.synergyScore}/100 (estimasi)</span><span>Mobilitas ${q.mobility}/3 · Akses ${q.access}/3 · Peel ${q.peel}/3 · Setup ${q.setup}/3</span><span>CC: ${esc(h.cc.join(', ')||'—')} · Damage: ${esc(q.damageTypes.join(', ')||'—')}</span><span><b>Ancaman:</b> ${esc(q.threat)}</span><span><b>Respons:</b> ${esc(q.response)}</span><span><b>Sinergi:</b> ${esc(q.ally)}</span><span>Fase: ${esc(q.phase)} · ${esc(q.review)}</span>${h.patchChange?`<span>Patch ${esc(h.patchChange.version)}: ${esc(h.patchChange.summary)}</span>`:''}</div>`;}
+function renderDatabase(){const term=byId('deepSearch').value.toLowerCase().trim();const list=DATA.heroes.filter(h=>h.name.toLowerCase().includes(term));byId('deepList').innerHTML=list.map(h=>`<button class="suggest" data-hero="${esc(h.name)}">${face(heroUrls(h.name),h.name,true)}<span>${esc(h.name)}</span></button>`).join('');byId('deepList').querySelectorAll('[data-hero]').forEach(b=>b.onclick=()=>{byId('deepProfile').innerHTML=profileHTML(b.dataset.hero);});}
+function renderAnalysis(r){const f=x=>Math.round(x);return `<div class="plan"><b>Otomatis: ${esc(r.autoFocus)}</b><div>${esc(r.autoReason)}</div><div>Skor draft: ${f(r.autoScore)} (indeks estimasi)</div><b>Model damage komparatif</b><div>Crit pasif ≈ ${f(r.metrics.chance*100)}% · Crit multiplier ≈ ${f(r.metrics.mult*100)}% · CDR item ${r.metrics.cdr}% · AS item +${r.metrics.speed}%</div><div>Indeks tembakan: ${f(r.metrics.expected)} · indeks peak: ${f(r.metrics.peak)} (bukan damage aktual)</div><div class="tip">${esc(DATA.modelNote)}</div></div><details class="notes"><summary>Referensi 3 pendekatan (bukan pilihan manual)</summary>${r.alternatives.map(x=>`<div class="why"><b>${esc(x.label)} · indeks ${f(x.metrics.expected)} / peak ${f(x.metrics.peak)} · skor draft ${f(x.autoScore)}</b><span>${esc(x.order.map(i=>DATA.items[i].name).join(' → '))}</span></div>`).join('')}</details><details class="notes" ${selected.enemy.length||selected.ally.length?'open':''}><summary>Counter & sinergi hero terpilih</summary>${r.enemyProfiles.map(x=>`<div class="why"><b>⚔ ${esc(x.name)} · ancaman ${x.counterScore}/100</b><span>${esc(x.threat)}</span><span>${esc(x.response)}</span></div>`).join('')}${r.allyProfiles.map(x=>`<div class="why"><b>🛡 ${esc(x.name)} · sinergi ${x.synergyScore}/100</b><span>${esc(x.ally)}</span></div>`).join('')||''}${!selected.enemy.length&&!selected.ally.length?'<div class="tip">Pilih hero untuk analisis matchup.</div>':''}</details>`;}
