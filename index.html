@@ -305,9 +305,30 @@ function renderTeam(side){
 function spellFace(spell){return face(DATA.spells[spell]?.imgs||[],spell,true);}
 function renderBuild(){
   const r=LesleyLogic.analyzeDraft(DATA,selected.enemy,selected.ally,state);
+  const shortDesc={
+    rapid:'Rotasi & jaga jarak',
+    magic:'Siklus skill & pasif',
+    tough:'Magic defense & anti-CC',
+    warrior:'Pertahanan fisik',
+    swift:'Attack speed',
+    berserker:'Critical damage utama',
+    endless:'Burst setelah skill',
+    gun:'Jarak tembak ekstra',
+    blade:'Damage tembakan tinggi',
+    sea:'Damage & antiheal',
+    nature:'Proteksi burst fisik',
+    meteor:'Shield darurat',
+    immortal:'Kesempatan hidup kedua',
+    hepta:'Burst tembakan pertama',
+    hunter:'Mobilitas & CDR',
+    dragon:'Critical & CDR',
+    haas:'Critical & lifesteal',
+    wind:'Critical & attack speed',
+    roar:'Penetrasi → crit damage'
+  };
   const cards=r.order.map((id,i)=>{
     const it=DATA.items[id];
-    return `<div class="item ${id==='berserker'?'must':''}"><span class="num">${i+1}</span>${face(it.imgs,it.name)}<b>${esc(it.name)}</b></div>`;
+    return `<div class="item ${id==='berserker'?'must':''}"><span class="num">${i+1}</span>${face(it.imgs,it.name)}<b>${esc(it.name)}</b><small>${esc(shortDesc[id]||'Item situasional')}</small></div>`;
   }).join('');
   const emblem=DATA.emblem;
   const itemWhy=r.order.map((id,i)=>`<div class="why"><b>${i+1}. ${esc(DATA.items[id].name)}</b><span>${esc(r.notes[id]||DATA.items[id].why)}</span></div>`).join('');
