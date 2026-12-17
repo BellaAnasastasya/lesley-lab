@@ -1,8 +1,8 @@
 /* Versioned offline shell + persistent cache of online artwork. */
 'use strict';
-const SHELL='lesley-lab-shell-v8';
+const SHELL='lesley-lab-shell-full-core-v1';
 const ART='lesley-lab-art-v1';
-const CORE=['./','./index.html','./data.js','./database-hero.json','./logic.js','./app.js','./manifest.webmanifest','./icon-180.png','./icon-192.png','./icon-512.png'];
+const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(SHELL).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()));
 });
@@ -17,7 +17,7 @@ self.addEventListener('fetch',event=>{
   if(req.method!=='GET')return;
   const url=new URL(req.url);
   if(req.mode==='navigate'){
-    event.respondWith(fetch(req).then(r=>r.ok?r:Promise.reject('not ok')).catch(()=>caches.match('./index.html')));
+    event.respondWith(fetch(req).then(async r=>{if(!r.ok)throw Error('not ok');const c=await caches.open(SHELL);await c.put('./index.html',r.clone()).catch(()=>{});return r;}).catch(()=>caches.match('./index.html')));
     return;
   }
   if(req.destination==='image'){

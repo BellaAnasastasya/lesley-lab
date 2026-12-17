@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Lesley Lab — Adaptive Sniper",
   "short_name": "Lesley Lab",
-  "description": "Generator build Lesley sesuai draft musuh dan teman. Offline setelah gambar diunduh.",
+  "description": "Build critical Lesley sesuai draft; MLBB Core dengan cache offline.",
   "lang": "id",
   "start_url": "./index.html",
   "scope": "./",
