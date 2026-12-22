@@ -64,26 +64,31 @@ async function loadCore(){
   root.LesleyLogic = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function() {
   'use strict';
-  const heavyCC = new Set(['stun','knockup','knockback','freeze','polymorph','immobilize','taunt','fear','pull','displacement','throw']);
-  const cleansingCC = new Set(['stun','knockup','knockback','freeze','polymorph','immobilize','taunt','fear','pull','displacement','throw']);
+  const heavyCC = new Set(['stun','knockup','knockback','freeze','polymorph','immobilize','taunt','fear','pull','displacement','throw','silence']);
+  const lockTypes=new Set(['suppress','suppression','area_lock','dash_restriction']);
+  const controls=h=>{
+    const profile=Array.isArray(h.controlProfile)?h.controlProfile:[];
+    return uniq([...(h.cc||[]),...profile.map(c=>c.type)]).map(type=>{
+      const entries=profile.filter(c=>c.type===type);
+      return {type,purifiable:!lockTypes.has(type)&&(entries.length?entries.some(c=>c.purifiable===true):heavyCC.has(type)||type==='slow')};
+    });
+  };
   const n = (h,k) => Number(h?.traits?.[k] || 0);
   const total = (arr,k) => arr.reduce((a,h)=>a+n(h,k),0);
   const uniq = a => [...new Set(a)];
   const cap = (v,min,max)=>Math.min(max,Math.max(min,v));
   const nameOf = h=>h?.name || '';
 
-  function analyzeDraft(data, enemyNames=[], allyNames=[], opts={}) {
-    const byName=new Map(data.heroes.map(h=>[h.name,h]));
-    const enemies=uniq(enemyNames).filter(x=>x!=='Lesley').map(x=>byName.get(x)).filter(Boolean).slice(0,5);
-    const allyNamesClean=uniq(allyNames).filter(x=>x!=='Lesley'&&!enemies.some(h=>h.name===x));
-    const allies=allyNamesClean.map(x=>byName.get(x)).filter(Boolean).slice(0,4);
-    const en=k=>total(enemies,k), al=k=>total(allies,k);
-    const ccCount=enemies.filter(h=>(h.cc||[]).some(x=>heavyCC.has(x))).length;
-    const cleanseCC=enemies.filter(h=>(h.cc||[]).some(x=>cleansingCC.has(x))).length;
-    const suppress=enemies.filter(h=>(h.cc||[]).includes('suppress')).length;
-    const stuns=enemies.reduce((s,h)=>s+(h.cc||[]).filter(x=>cleansingCC.has(x)).length,0);
-    const prof=h=>data.profiles[h.name];
-    const protection=allies.reduce((s,h)=>s+prof(h).peel*.75+prof(h).setup*.30+n(h,'Q')*.30+n(h,'H')*.22,0);
+  // Enemy-First: only enemy profiles and the current boots mode enter the recommendation.
+  function recommend(data,enemies,opts={}){
+    const en=k=>total(enemies,k),prof=h=>data.profiles[h.name];
+    const ccCount=enemies.filter(h=>controls(h).some(c=>heavyCC.has(c.type))).length;
+    const removableHard=h=>controls(h).some(c=>heavyCC.has(c.type)&&c.purifiable);
+    const cleanseCC=enemies.filter(removableHard).length;
+    const suppress=enemies.filter(h=>controls(h).some(c=>['suppress','suppression'].includes(c.type))).length;
+    const lock=enemies.filter(h=>controls(h).some(c=>!c.purifiable&&(heavyCC.has(c.type)||lockTypes.has(c.type)))).length;
+    const lethalCleanse=enemies.filter(h=>removableHard(h)&&(prof(h).burst>=3||prof(h).burst>=2&&prof(h).access>=2)).length;
+    const stuns=enemies.reduce((s,h)=>s+controls(h).filter(c=>heavyCC.has(c.type)).length,0);
     const denial=enemies.reduce((s,h)=>s+prof(h).shotDenial,0);
     // Smart Antiheal - passive critical priority.
     const dedicatedHealers=new Set(['Estes','Floryn','Angela','Rafaela','Minotaur']);
@@ -94,17 +99,17 @@ async function loadCore(){
     const heal=en('H')*1.25+en('S')*.45+en('L')*.15+en('Q')*.25;
     const bulky=en('T')*.83+en('F')*.41;
     const crowd=en('C')*.45+ccCount*.55+enemies.reduce((s,h)=>s+prof(h).interrupt*.15,0);
-    const dive=cap(enemies.reduce((s,h)=>s+prof(h).access*.82+prof(h).mobility*.30+prof(h).burst*.20,0)-protection*.39,0,30);
+    const dive=cap(enemies.reduce((s,h)=>s+prof(h).access*.82+prof(h).mobility*.30+prof(h).burst*.20,0),0,30);
     const physical=enemies.reduce((s,h)=>{
       const r=String(h.role||'').toLowerCase();
       const isPhysical=prof(h).damageTypes.includes('physical')||(/assassin|fighter|marksman/.test(r)&&n(h,'G')<2);
       return s+(isPhysical?(n(h,'D')*.66+n(h,'B')*.59+n(h,'A')*.40+n(h,'P')*.28):n(h,'D')*.10);
     },0);
     const magic=enemies.reduce((s,h)=>s+Math.max(n(h,'G'),prof(h).damageTypes.includes('magic')?1:0)*.77+(n(h,'G')>=2?n(h,'B')*.35:0),0);
-    const physicalRisk=cap(physical*.88+dive*.45-protection*.25,0,35);
-    const magicRisk=cap(magic*.92+en('C')*.09-protection*.24,0,35);
-    const slow=enemies.reduce((s,h)=>s+((h.cc||[]).includes('slow')?1:0),0) + en('Z')*.25;
-    const physicalEmergency=physicalRisk>=14 && dive>=9 && (protection<6 || physicalRisk>=19) && en('D')>=6;
+    const physicalRisk=cap(physical*.88+dive*.45,0,35);
+    const magicRisk=cap(magic*.92+en('C')*.09,0,35);
+    const slow=enemies.reduce((s,h)=>s+(controls(h).some(c=>c.type==='slow')?1:0),0) + en('Z')*.25;
+    const physicalEmergency=physicalRisk>=14 && dive>=9 && en('D')>=6;
     const magicEmergency=magicRisk>=7.4 && (dive>=3.4||en('B')>=5);
     const hardPhysical=physicalEmergency;
     const hardMagic=magicRisk>=5.3 && (dive>=2.7 || magicRisk>=7.8);
@@ -121,17 +126,18 @@ async function loadCore(){
 
     // Golden Staff conflicts with crit-focused model.
     // Boots cover positioning, control and lane pressure; attack-speed boots are not the default.
-    const boots=(magicRisk>=3.6 && crowd>=3.8) || (hardControl && crowd>=5.0 && suppress===0)
+    const boots=(magicRisk>=3.6 && crowd>=3.8) || (hardControl && crowd>=5.0 && (lock===0||cleanseCC>=2))
       ? 'tough' : (physicalRisk>=6.2&&magicRisk<3.4 ? 'warrior' : 'rapid');
 
-    const signals={heal,bulky,crowd,dive,physicalRisk,magicRisk,protection,slow,ccCount,
+    const signals={heal,bulky,crowd,dive,physicalRisk,magicRisk,slow,ccCount,cleanseCC,lock,
       stuns,suppress,hardPhysical,hardMagic,hardHeal,hardControl,hardDive,physicalEmergency,magicEmergency,denial};
 
     let spell='Flicker';
-    // Purify cannot cleanse suppression. Choose only when multiple removable CC threats matter.
-    if(suppress===0 && (cleanseCC>=2 || (cleanseCC===1&&crowd>=5.8)) &&
-      crowd>=4.5 && (dive>=2.9 || crowd>=6.8)) spell='Purify';
-    else if(suppress===0 && slow>=5.2&&cleanseCC===0&&dive<4.8&&crowd<4.7) spell='Sprint';
+    // Suppression/special locks cannot be removed, but other lethal CC may still justify Purify.
+    const purgeThreat=(cleanseCC>=2&&crowd>=4.5&&(dive>=2.9||crowd>=6.8))||
+      (lethalCleanse>=1&&(cleanseCC>=2||dive<9))||(cleanseCC===1&&crowd>=5.8);
+    if(purgeThreat&&(lock<3||cleanseCC>lock||lethalCleanse>=2)) spell='Purify';
+    else if(lock===0&&slow>=5.2&&cleanseCC===0&&dive<4.8&&crowd<4.7&&en('B')<5) spell='Sprint';
 
     // Score viable counter-items. These signals are *pre-match* draft estimates.
     // Emergency counters go earlier, but Lesley's 2 main damage items stay locked.
@@ -183,8 +189,8 @@ async function loadCore(){
     });
     // One common draft objective for ALL candidate builds, not incomparable mode scores.
     // Passive remains the main source of value even with safe sustained firing windows.
-    const pressure=cap((dive+crowd*.55+denial*.65-protection*.22)/12,0,1);
-    const sustained=cap((bulky*.12+protection*.055-pressure*.75),0,1);
+    const pressure=cap((dive+crowd*.55+denial*.65)/12,0,1);
+    const sustained=cap((bulky*.12-pressure*.75),0,1);
     const peakWeight=cap(.24+pressure*.24-sustained*.12,.12,.48);
     const speedWeight=.00035+sustained*.0032;
     const cdrWeight=.0015+pressure*.0035;
@@ -201,7 +207,7 @@ async function loadCore(){
     const winner=candidates.reduce((a,b)=>autoScore(b)>autoScore(a)?b:a);
     const focus=sustained>=.55?'speed':pressure>=.45?'adaptive':'peak';
     const active={mode:focus,label:focus==='speed'?'Pasif + attack speed':focus==='adaptive'?'Pasif adaptif':'Critical / burst',order:ordered(winner.ids,focus),metrics:winner.metrics};
-    const autoReason=focus==='speed'?'Frontline musuh dan/atau perlindungan teman memberi peluang serangan tambahan; pasif tetap utama.':focus==='adaptive'?'Ancaman masuk, CC atau penghalang tembakan membuat jarak dan siklus pasif lebih penting.':'Tekanan relatif rendah; model memberi bobot lebih besar pada damage per tembakan.';
+    const autoReason=focus==='speed'?'Frontline musuh dan tekanan yang relatif rendah memberi peluang serangan tambahan; pasif tetap utama.':focus==='adaptive'?'Ancaman masuk, CC atau penghalang tembakan membuat jarak dan siklus pasif lebih penting.':'Tekanan relatif rendah; model memberi bobot lebih besar pada damage per tembakan.';
     const autoAlternatives=alternatives.map(x=>({...x,autoScore:autoScore({ids:x.order,metrics:x.metrics})}));
     const normalOrder=active.order;
     const replacement=optional.filter(id=>!normalOrder.includes(id)).map(id=>{
@@ -211,7 +217,6 @@ async function loadCore(){
     const order=sold?replacement.ids:normalOrder;
     if(sold)active.metrics=replacement.metrics;
     const enemyProfiles=enemies.map(h=>({name:h.name,...prof(h)})).sort((a,b)=>b.counterScore-a.counterScore);
-    const allyProfiles=allies.map(h=>({name:h.name,...prof(h)})).sort((a,b)=>b.synergyScore-a.synergyScore);
     // A late situational swap is advice, never a silent change in the six equipment slots.
     const lateSwap=mediumHeal&&!order.includes('sea')?'Pertahankan build critical. Sea Halberd hanya jika heal atau shield musuh benar-benar menghambat kill.':
       'Saat full build dan posisi aman, pertimbangkan mengganti boots dengan item damage yang belum dimiliki. Utamakan critical, physical attack dan siklus pasif.';
@@ -237,9 +242,17 @@ async function loadCore(){
     };
     const tags=['Full damage',order.includes('sea')?'Smart Antiheal':'Critical Priority',
       hardControl?'Waspada CC':null,bulky>=5?'HP tebal':null].filter(Boolean).slice(0,3);
-    return {order,sold,replacement:replacement?.id,spell,style,tactic:tactics[style],tags,signals,notes,lateSwap,metrics:active.metrics,alternatives:autoAlternatives,autoFocus:active.label,autoReason,autoScore:autoScore(sold?replacement:winner),enemyProfiles,allyProfiles,
+    return {order,sold,replacement:replacement?.id,spell,style,tactic:tactics[style],tags,signals,notes,lateSwap,metrics:active.metrics,alternatives:autoAlternatives,autoFocus:active.label,autoReason,autoScore:autoScore(sold?replacement:winner),enemyProfiles,
       emblem:'Marksman',talents:['Fatal','Weapon Master','Quantum Charge'],
       selectedCounters:pick.map(x=>x.id),explanations:pick,version:data.patch||'unknown'};
+  }
+  function analyzeDraft(data,enemyNames=[],allyNames=[],opts={}){
+    const byName=new Map(data.heroes.map(h=>[h.name,h]));
+    const enemies=uniq(enemyNames).filter(x=>x!=='Lesley').map(x=>byName.get(x)).filter(Boolean).slice(0,5);
+    const r=recommend(data,enemies,opts);
+    const allies=uniq(allyNames).filter(x=>x!=='Lesley'&&!enemies.some(h=>h.name===x)).map(x=>byName.get(x)).filter(Boolean).slice(0,4);
+    const allyProfiles=allies.map(h=>({name:h.name,...data.profiles[h.name]})).sort((a,b)=>b.synergyScore-a.synergyScore);
+    return {...r,allyProfiles};
   }
   return {analyzeDraft};
 });
@@ -335,7 +348,7 @@ function renderBuild(){
   byId('result').innerHTML=`<div class="resulthead"><b>Build Lesley</b><div class="actions"><button class="linkbtn" id="sellBoots" type="button" ${r.replacement?'':'disabled'}>${r.sold?'Pakai sepatu':'Jual sepatu'}</button></div></div>
     <div class="itemgrid">${cards}</div>
     <div class="loadout-row"><div class="loadout-card">${face(emblem.imgs,emblem.name,true)}<div><small>Emblem</small><b>${esc(emblem.name)}</b><span>${esc(emblem.talents.join(' / '))}</span></div></div>
-    <div class="loadout-card">${spellFace(r.spell)}<div><small>Battle Spell</small><b>${esc(DATA.spells[r.spell].name)}</b><span>${esc(r.spell==='Purify'?'Rantai CC':r.spell==='Sprint'?'Slow & zoning':'Escape & reposition')}</span></div></div></div>
+    <div class="loadout-card">${spellFace(r.spell)}<div><small>Battle Spell</small><b>${esc(DATA.spells[r.spell].name)}</b><span>${esc(r.spell==='Purify'?'CC yang dapat dibersihkan; bukan suppression':r.spell==='Sprint'?'Slow & zoning':'Escape & reposition sebelum lock')}</span></div></div></div>
     <div class="plan"><b>🎯 Tips bermain</b><div>${esc(r.tactic)}</div></div>
     <details class="notes"><summary>Detail analisis build & matchup</summary>
       <div class="chips"><span class="pill">${esc(r.style)}</span>${r.tags.map(t=>`<span class="pill">${esc(t)}</span>`).join('')}</div>
