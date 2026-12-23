@@ -1,36 +1,37 @@
-/* Versioned offline shell + persistent cache of online artwork. */
-'use strict';
-const SHELL='lesley-lab-shell-full-core-v3';
-const ART='lesley-lab-art-v1';
-const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
-self.addEventListener('install',event=>{
-  event.waitUntil(caches.open(SHELL).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()));
-});
-self.addEventListener('activate',event=>{
-  event.waitUntil(Promise.all([
-    caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('lesley-lab-shell-')&&k!==SHELL).map(k=>caches.delete(k)))),
-    self.clients.claim()
-  ]));
-});
-self.addEventListener('fetch',event=>{
-  const req=event.request;
-  if(req.method!=='GET')return;
-  const url=new URL(req.url);
-  if(req.mode==='navigate'){
-    event.respondWith(fetch(req).then(async r=>{if(!r.ok)throw Error('not ok');const c=await caches.open(SHELL);await c.put('./index.html',r.clone()).catch(()=>{});return r;}).catch(()=>caches.match('./index.html')));
-    return;
+const CACHE='lesley-lab-shell-full-core-v4';
+const ART='lesley-lab-art-v2';
+const DATA='lesley-lab-data-v2';
+const LEGACY_DATA='lesley-lab-data-v1';
+const SHELL=['./index.html','./database-loader.js?v=4','./manifest.webmanifest','./core-fallback/database-hero.json','./core-fallback/database-item.json','./core-fallback/database-emblem.json','./core-fallback/database-spell.json'];
+const ICONS=['./icon-180.png','./icon-192.png','./icon-512.png'];
+self.addEventListener('install',e=>e.waitUntil((async()=>{
+  const cache=await caches.open(CACHE);
+  // Required app files must all succeed. Existing repository icons are optional for installation.
+  await cache.addAll(SHELL.map(url=>new Request(new URL(url,self.registration.scope),{cache:'reload'})));
+  await Promise.allSettled(ICONS.map(url=>cache.add(new Request(new URL(url,self.registration.scope),{cache:'reload'}))));
+  await self.skipWaiting();
+})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+  const keys=await caches.keys();
+  // Preserve last-known-good data across shell upgrades; migrate on successful remote fetch.
+  await Promise.all(keys.filter(k=>(k.startsWith('lesley-lab-shell-')&&k!==CACHE)||(k.startsWith('lesley-lab-art-')&&k!==ART)).map(k=>caches.delete(k)));
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch',e=>{
+  const r=e.request;if(r.method!=='GET')return;
+  const same=new URL(r.url).origin===self.location.origin;
+  if(r.mode==='navigate'&&same){
+    e.respondWith((async()=>{const cache=await caches.open(CACHE);try{const res=await fetch(r);if(res.ok){await cache.put('./index.html',res.clone());return res;}return await cache.match('./index.html')||res;}catch{return await cache.match('./index.html')||Response.error();}})());return;
   }
-  if(req.destination==='image'){
-    event.respondWith(caches.open(ART).then(async c=>{
-      const cached=await c.match(req);
-      if(cached)return cached;
-      const response=await fetch(req);
-      if(response.ok||response.type==='opaque')c.put(req,response.clone()).catch(()=>{});
-      return response;
-    }));
-    return;
-  }
-  if(url.origin===self.location.origin){
-    event.respondWith(caches.match(req).then(hit=>hit||fetch(req)));
+  // Cross-origin Core requests stay network-only; loader caches the validated whole bundle.
+  if(!same&&r.destination!=='image')return;
+  if(same||r.destination==='image'){
+    e.respondWith((async()=>{
+      const c=await caches.open(r.destination==='image'?ART:CACHE);
+      const hit=await c.match(r);if(hit)return hit;
+      const res=await fetch(r);
+      if(res.ok||res.type==='opaque')try{await c.put(r,res.clone());}catch{}
+      return res;
+    })());
   }
 });

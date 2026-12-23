@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Lesley Lab — Adaptive Sniper",
+  "name": "Lesley Lab",
   "short_name": "Lesley Lab",
-  "description": "Build critical Lesley sesuai draft; MLBB Core dengan cache offline.",
+  "description": "Build Lesley sesuai draft.",
   "lang": "id",
   "start_url": "./index.html",
   "scope": "./",
