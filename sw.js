@@ -1,4 +1,4 @@
-const CACHE='lesley-lab-shell-full-core-v4';
+const CACHE='lesley-lab-shell-full-core-v5';
 const ART='lesley-lab-art-v2';
 const DATA='lesley-lab-data-v2';
 const LEGACY_DATA='lesley-lab-data-v1';
