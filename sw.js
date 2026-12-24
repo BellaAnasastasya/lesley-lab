@@ -1,8 +1,8 @@
-const CACHE='lesley-lab-shell-full-core-v5';
+const CACHE='lesley-lab-shell-full-core-v6';
 const ART='lesley-lab-art-v2';
 const DATA='lesley-lab-data-v2';
 const LEGACY_DATA='lesley-lab-data-v1';
-const SHELL=['./index.html','./database-loader.js?v=4','./manifest.webmanifest','./core-fallback/database-hero.json','./core-fallback/database-item.json','./core-fallback/database-emblem.json','./core-fallback/database-spell.json'];
+const SHELL=['./index.html','./database-loader.js?v=4','./manifest.webmanifest'];
 const ICONS=['./icon-180.png','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
