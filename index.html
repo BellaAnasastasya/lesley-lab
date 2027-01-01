@@ -164,15 +164,15 @@ async function loadCore(){
     // Base ATK, armor and timing estimates; rank scaling and proc compatibility require Training.
     const ref={baseAtk:250,passiveBase:100,baseCrit:130,passiveChance:50,ultChance:10,s1Atk:85,s1Cd:3.5,passiveReset:5,armorConstant:120};
     const armor=enemies.length?enemies.map(h=>45+n(h,'T')*32+n(h,'F')*10):[55,90,150];
-    const factor=armor.reduce((z,b)=>z+ref.armorConstant/(ref.armorConstant+b),0)/armor.length;
+    const armorFactor=stage=>armor.reduce((z,b)=>z+ref.armorConstant/(ref.armorConstant+20+(b-20)*stage),0)/armor.length;
     const memo=new Map();
-    function model(ids){
-      const key=[...ids].sort().join('|');if(memo.has(key))return memo.get(key);
+    function model(ids,stage=1){
+      const key=stage+':'+[...ids].sort().join('|');if(memo.has(key))return memo.get(key);
       const t={attack:0,crit:0,critDamage:0,flatPen:0,pctPen:0,pen:0,cdr:0,speed:0,lifesteal:0,move:0};
       for(const id of ids)for(const k of Object.keys(t))t[k]+=data.items[id].model[k]||0;
-      const has=id=>ids.includes(id),boot=ids.find(id=>bootsPool.includes(id));
+      const factor=armorFactor(stage),has=id=>ids.includes(id),boot=ids.find(id=>bootsPool.includes(id));
       const extraAtk=(t.attack+(em.adaptiveAttack||0))*(1+talent(1,'attackBonusPct')/100);
-      const atk=ref.baseAtk+extraAtk,s1Atk=ref.s1Atk*(1+talent(1,'attackBonusPct')/100);
+      const atk=115+(ref.baseAtk-115)*stage+extraAtk,s1Atk=ref.s1Atk*(1+talent(1,'attackBonusPct')/100);
       const baseChance=ref.ultChance+talent(0,'critChancePct')+t.crit;
       const passiveRawChance=ref.passiveChance+baseChance;
       const chance=cap(passiveRawChance/100,0,1),normalChance=cap(baseChance/100,0,1);
@@ -199,42 +199,55 @@ async function loadCore(){
       const attackInterval=Math.max(.42,.92/(1+as/100));
       const spacingDelay=.18+pressure*.45;
       const timePerShot=attackInterval+spacingDelay;
-      // Start with one prepared passive, S1 then re-arms the next shot.
-      // Only S1 is spent in the poke timeline; S2 reserved for escape, ultimate separate.
-      // Ordinary attack opportunities are reduced under pressure, not counted as true damage.
-      const windows=[3,5,10],out={},counts={passive:0,basic:0,s1:0,endless:0},breakdown={passive:0,basic:0,proc:0,firstHit:0};
-      let time=0,nextS1=0,nextEndless=0,first=true,wi=0,damage=0,lastPassive=-Infinity;
-      function add(type,value){damage+=value;breakdown[type]+=value;}
-      function snap(){while(wi<windows.length&&time>=windows[wi]-1e-8){out[windows[wi]]=damage;wi++;}}
-      while(time<10-1e-8){
-        snap();
-        const lowHp=has('blade')?cap((time-3)/7,0,1)*.4:0;
-        const a=atk*(1+ep('blade','attackBonusPct')/100*lowHp);
-        const useS1=!first&&time>=nextS1-1e-8;
-        if(useS1){nextS1=time+skillCd;counts.s1++;time+=.22;snap();if(time>=10)break;}
-        const natural=!useS1&&!first&&time-lastPassive>=ref.passiveReset&&pressure<.35;
-        if(first||useS1||natural){
-          const sa=a+(useS1?s1Atk:0);add('passive',shot(sa,true).expected);counts.passive++;lastPassive=time;
-          if(useS1&&has('endless')&&time>=nextEndless-1e-8&&ep('endless','triggerWindowSec',3)>=.22){add('proc',sa*endlessPct);counts.endless++;nextEndless=time+endlessCd;}
-          if(first&&hepta)add('firstHit',hepta*factor);
+      // Estimated input delays overlap recovery. Cancel re-arms a shot, no missile damage.
+      const gap=delay=>Math.max(attackInterval,delay)+spacingDelay;
+      const tUlt=gap(.52),tS1=tUlt+gap(.22),tS2=tS1+gap(.34);
+      const windowSec=ep('endless','triggerWindowSec',3);
+      let ready=0;
+      function proc(at,delay,power){
+        if(!endlessPct||at+1e-8<ready||delay>windowSec)return 0;
+        ready=at+endlessCd;
+        return power*endlessPct;
+      }
+      const firstHit=hepta*factor;
+      const onUlt=proc(tUlt,.52,atk),onS1=proc(tS1,.22,atk+s1Atk);
+      const triple=2*passive.expected+empowered.expected+firstHit+onUlt+onS1;
+      // Branch off without spending S2 or changing the teamfight cooldown.
+      const finish=passive.expected+(tS2+1e-8>=ready&&windowSec>=.34?atk*endlessPct:0);
+      const reserve=hardDive||hardControl;
+      const events=[[0,passive.expected+firstHit],[tUlt,passive.expected+onUlt],[tS1,empowered.expected+onS1]];
+      const counts={passive:3,basic:0,s1:1,ultCancel:1,endless:Number(onUlt>0)+Number(onS1>0)};
+      const breakdown={passive:2*passive.expected+empowered.expected,basic:0,proc:onUlt+onS1,firstHit};
+      let nextS1=tS1+skillCd;
+      for(let time=tS1+timePerShot;time<10;time+=timePerShot){
+        const a=atk*(1+ep('blade','attackBonusPct')/100*cap((time-3)/7,0,1)*.4);
+        if(time>=nextS1-1e-8){
+          const value=shot(a+s1Atk,true).expected,extra=proc(time,.22,a+s1Atk);
+          breakdown.passive+=value;breakdown.proc+=extra;
+          counts.passive++;counts.s1++;counts.endless+=Number(extra>0);
+          events.push([time,value+extra]);nextS1=time+skillCd;
         }else{
           const opportunity=cap(.75-pressure*.55+sustained*.2,.20,.95);
-          add('basic',shot(a,false).expected*opportunity);counts.basic+=opportunity;
+          const value=shot(a,false).expected*opportunity;
+          breakdown.basic+=value;counts.basic+=opportunity;events.push([time,value]);
         }
-        first=false;time+=timePerShot;
       }
-      snap();while(wi<windows.length)out[windows[wi++]]=damage;
-      const twoShots=passive.expected+empowered.expected+(atk+s1Atk)*endlessPct+hepta*factor;
+      const out=Object.fromEntries([3,5,10].map(w=>[w,events.reduce((v,[t,x])=>v+(t<w?x:0),0)]));
       const range=has('gun')?ep('gun','basicAttackRangeBonusPct',12)/100:0;
       const move=1+range*(.4+pressure*.8)+(boot==='rapid'?.008+pressure*.038:0)+t.move/100*.3+(has('hunter')?ep('hunter','movementSpeedBonusPct')/100*.10*pressure:0)+(has('dragon')?ep('dragon','movementSpeedBonusPct')/100*.06*pressure:0)+talent(2,'movementSpeedPct')/100*.04;
       const remaining=data.items.sea.params?.antiheal?.remainingHealShieldPct??60;
       const anti=has('sea')?1+Math.min(.18,heal*.02)*(100-remaining)/40:1;
       const survival=1+Math.min(.04,t.lifesteal/100*.15);
-      // Two-shot reliability is a user preference, not additional damage.
-      const fit=1+.06*chance+.55*chance*chance-.0008*Math.max(0,passiveRawChance-100);
-      const rawScore=(empowered.expected*(.75+pressure*.45)+twoShots*.62+out[5]*(.28+sustained*.15)+out[10]*(.20+sustained*.12))*move*anti*survival;
-      const score=rawScore*fit;
-      const m={...t,chance,mult,peak:empowered.peak,expected:empowered.expected,normal:empowered.normal,passiveExpected:passive.expected,normalChance,basicExpected:basic.expected,passiveRawChance,converted,atk,s1Atk,combo:twoShots,d3:out[3],d5:out[5],d10:out[10],counts,breakdown,rawScore,score,skillCd,critFit:fit};
+      const fit=chance**3;
+      const burst=(.75*triple+.25*out[3])/4200;
+      const reliability=.55*fit+.45*chance*(mult-1);
+      const follow=reserve?burst:(1-pressure)*finish/1400+pressure*burst;
+      const safety=(move*survival-1)*5+cdr/100;
+      const rawScore=10000*(.30*burst+.20*reliability+.15*passive.normal/800+
+        .10*follow+.10*(out[5]/6000+out[10]/9500)/2+.10*safety+
+        .05*Math.min(1,breakdown.basic/2400));
+      const score=rawScore*anti;
+      const m={...t,chance,mult,peak:empowered.peak,expected:empowered.expected,normal:empowered.normal,passiveExpected:passive.expected,normalChance,basicExpected:basic.expected,passiveRawChance,converted,atk,s1Atk,combo:triple,combo4:triple+finish,tS1,tS2,reserve,d3:out[3],d5:out[5],d10:out[10],counts,breakdown,rawScore,score,skillCd,critFit:fit};
       const result={ids,metrics:m,score,scores:{adaptive:score,peak:empowered.peak*move*anti,speed:out[10]*move*anti}};
       memo.set(key,result);return result;
     }
@@ -247,9 +260,9 @@ async function loadCore(){
       const out=[c.ids[0],'berserker'],remaining=c.ids.filter(id=>!out.includes(id));
       if(hardHeal&&remaining.includes('sea')){remaining.splice(remaining.indexOf('sea'),1);out.push('sea');}
       while(remaining.length){
-        const before=model(out).score;
+        const stage=[0,0,.4,.6,.8,1][out.length],before=model(out,stage).score;
         let pick=remaining[0],value=-Infinity;
-        for(const id of remaining){const gain=(model([...out,id]).score-before)/Math.max(1,data.items[id].gold||2000);if(gain>value){pick=id;value=gain;}}
+        for(const id of remaining){const gain=(model([...out,id],stage).score-before)/Math.max(1,data.items[id].gold||2000);if(gain>value){pick=id;value=gain;}}
         remaining.splice(remaining.indexOf(pick),1);out.push(pick);
       }
       return out;
@@ -266,7 +279,7 @@ async function loadCore(){
     const active=sold?replacement:winner;
     const focus=sustained>=.55?'speed':pressure>=.45?'adaptive':'peak';
     active.label=focus==='speed'?'Pasif + damage berulang':focus==='adaptive'?'Pasif adaptif':'Critical burst';
-    const autoReason=focus==='speed'?'Lebih banyak peluang serang, damage pasif tetap utama.':focus==='adaptive'?'Tempatkan tembakan pasif sebelum lawan masuk; jaga jarak.':'Utamakan damage tiap tembakan dan reset pasif.';
+    const autoReason='Pasif → ulti cancel → pasif → S1 → pasif. '+(active.metrics.reserve?'Simpan S2 untuk kabur.':'S2 → pasif hanya jika aman dan bisa menghabisi target.')+' Saat skill cooldown, selingi basic dari jarak aman.';
     const autoScore=c=>c.score;
     const enemyProfiles=enemies.map(h=>({name:h.name,...prof(h)})).sort((a,b)=>b.counterScore-a.counterScore);
     // A late situational swap is advice, never a silent change in the six equipment slots.
@@ -278,10 +291,10 @@ async function loadCore(){
     else if(bulky>=5) style='Kite frontline';
     else if(isSafe) style='Pickoff / poke';
     const tactics={
-      'Hit & run':'Pancing pasif → tembak → Skill 1 → tembak lagi → mundur. Jangan diam untuk spam basic attack.',
+      'Hit & run':'Buka dengan pasif, cancel ulti untuk tembakan kedua, lalu S1 dan tembak lagi.',
       'Sniper defensif':'Tunggu diver/CC terlihat dulu. Sisakan Skill 2 untuk knockback, tembak dari sudut aman dan hindari ulti dekat assassin.',
       'Kite frontline':'Serang garis depan dengan empowered true damage, jaga jarak. Jangan memaksakan item physical penetration hanya karena ada tank.',
-      'Pickoff / poke':'Cari sudut kabut, colek core dengan 2 empowered shot. Pindah posisi sesudah menembak; jangan memaksa duel panjang.'
+      'Pickoff / poke':'Cari sudut kabut, incar core dengan tiga tembakan pasif. Pindah posisi sesudah menembak; jangan memaksa duel panjang.'
     };
     const notes={
       swift:'Attack speed untuk ritme basic tambahan.',magic:'CDR membantu siklus skill dan pasif.',rapid:'Rotasi dan jaga jarak saat poke.',tough:'Magic/CC tinggi; jangan terpaku sepatu damage.',
@@ -492,6 +505,6 @@ async function downloadImages(){
 
 function profileHTML(name){const q=DATA.profiles[name],h=HERO.get(name);if(!q||!h)return '';return `<div class="why"><b>${esc(name)} · ${esc(h.role)} · ${esc(h.tier)}</b><span>${esc(h.kit)}</span><span>Ancaman ${q.counterScore}/100 · Sinergi ${q.synergyScore}/100 (estimasi)</span><span>Mobilitas ${q.mobility}/3 · Akses ${q.access}/3 · Peel ${q.peel}/3 · Setup ${q.setup}/3</span><span>CC: ${esc(h.cc.join(', ')||'—')} · Damage: ${esc(q.damageTypes.join(', ')||'—')}</span><span><b>Ancaman:</b> ${esc(q.threat)}</span><span><b>Respons:</b> ${esc(q.response)}</span><span><b>Sinergi:</b> ${esc(q.ally)}</span><span>Fase: ${esc(q.phase)} · ${esc(q.review)}</span>${h.patchChange?`<span>Patch ${esc(h.patchChange.version)}: ${esc(h.patchChange.summary)}</span>`:''}</div>`;}
 function renderDatabase(){const term=byId('deepSearch').value.toLowerCase().trim();const list=DATA.heroes.filter(h=>h.name.toLowerCase().includes(term));byId('deepList').innerHTML=list.map(h=>`<button class="suggest" data-hero="${esc(h.name)}">${face(heroUrls(h.name),h.name,true)}<span>${esc(h.name)}</span></button>`).join('');byId('deepList').querySelectorAll('[data-hero]').forEach(b=>b.onclick=()=>{byId('deepProfile').innerHTML=profileHTML(b.dataset.hero);});}
-function renderAnalysis(r){const f=x=>Math.round(x);return `<div class="plan"><b>Otomatis: ${esc(r.autoFocus)}</b><div>${esc(r.autoReason)}</div><div>Skor draft: ${f(r.autoScore)} (indeks estimasi)</div><b>Model damage komparatif</b><div>Crit pasif ≈ ${f(r.metrics.chance*100)}%${r.metrics.passiveRawChance>100?' ('+r.metrics.passiveRawChance+'% sebelum cap)':''} · Crit multiplier ≈ ${f(r.metrics.mult*100)}% · CDR item ${r.metrics.cdr}% · AS item +${r.metrics.speed}%</div><div>Pasif + S1 ≈ ${f(r.metrics.expected)} · crit ≈ ${f(r.metrics.peak)}<br>Pasif biasa ≈ ${f(r.metrics.passiveExpected)} · 2 tembakan ≈ ${f(r.metrics.combo)}<br>3s: ${f(r.metrics.d3)} · 5s: ${f(r.metrics.d5)} · 10s: ${f(r.metrics.d10)}<br>Penetrasi → crit +${f(r.metrics.converted)}% · S1 CD ≈ ${r.metrics.skillCd.toFixed(2)}s</div><div class="tip">${esc(DATA.modelNote)}</div></div><details class="notes"><summary>Referensi 3 pendekatan (bukan pilihan manual)</summary>${r.alternatives.map(x=>`<div class="why"><b>${esc(x.label)} · indeks ${f(x.metrics.expected)} / peak ${f(x.metrics.peak)} · skor draft ${f(x.autoScore)}</b><span>${esc(x.order.map(i=>DATA.items[i].label).join(' → '))}</span></div>`).join('')}</details><details class="notes" ${selected.enemy.length||selected.ally.length?'open':''}><summary>Counter & sinergi hero terpilih</summary>${r.enemyProfiles.map(x=>`<div class="why"><b>⚔ ${esc(x.name)} · ancaman ${x.counterScore}/100</b><span>${esc(x.threat)}</span><span>${esc(x.response)}</span></div>`).join('')}${r.allyProfiles.map(x=>`<div class="why"><b>🛡 ${esc(x.name)} · sinergi ${x.synergyScore}/100</b><span>${esc(x.ally)}</span></div>`).join('')||''}${!selected.enemy.length&&!selected.ally.length?'<div class="tip">Pilih hero untuk analisis matchup.</div>':''}</details>`;}
+function renderAnalysis(r){const f=x=>Math.round(x);return `<div class="plan"><b>Otomatis: ${esc(r.autoFocus)}</b><div>${esc(r.autoReason)}</div><div>Skor draft: ${f(r.autoScore)} (indeks estimasi)</div><b>Model damage komparatif</b><div>Crit pasif ≈ ${f(r.metrics.chance*100)}%${r.metrics.passiveRawChance>100?' ('+r.metrics.passiveRawChance+'% sebelum cap)':''} · Crit multiplier ≈ ${f(r.metrics.mult*100)}% · CDR item ${r.metrics.cdr}% · AS item +${r.metrics.speed}%</div><div>Pasif + S1 ≈ ${f(r.metrics.expected)} · crit ≈ ${f(r.metrics.peak)}<br>Pasif biasa ≈ ${f(r.metrics.passiveExpected)} · 3 pasif ≈ ${f(r.metrics.combo)} (${r.metrics.tS1.toFixed(1)} dtk)<br>Dengan S2 ≈ ${f(r.metrics.combo4)} (${r.metrics.tS2.toFixed(1)} dtk) · ${r.metrics.reserve?"simpan S2":"opsional"}<br>Peluang 3 crit ≈ ${f(r.metrics.critFit*100)}%<br>Teamfight tanpa S2<br>3s: ${f(r.metrics.d3)} · 5s: ${f(r.metrics.d5)} · 10s: ${f(r.metrics.d10)}<br>Penetrasi → crit +${f(r.metrics.converted)}% · S1 CD ≈ ${r.metrics.skillCd.toFixed(2)}s</div><div class="tip">${esc(DATA.modelNote)}</div></div><details class="notes"><summary>Referensi 3 pendekatan (bukan pilihan manual)</summary>${r.alternatives.map(x=>`<div class="why"><b>${esc(x.label)} · indeks ${f(x.metrics.expected)} / peak ${f(x.metrics.peak)} · skor draft ${f(x.autoScore)}</b><span>${esc(x.order.map(i=>DATA.items[i].label).join(' → '))}</span></div>`).join('')}</details><details class="notes" ${selected.enemy.length||selected.ally.length?'open':''}><summary>Counter & sinergi hero terpilih</summary>${r.enemyProfiles.map(x=>`<div class="why"><b>⚔ ${esc(x.name)} · ancaman ${x.counterScore}/100</b><span>${esc(x.threat)}</span><span>${esc(x.response)}</span></div>`).join('')}${r.allyProfiles.map(x=>`<div class="why"><b>🛡 ${esc(x.name)} · sinergi ${x.synergyScore}/100</b><span>${esc(x.ally)}</span></div>`).join('')||''}${!selected.enemy.length&&!selected.ally.length?'<div class="tip">Pilih hero untuk analisis matchup.</div>':''}</details>`;}
 
 </script></body></html>
